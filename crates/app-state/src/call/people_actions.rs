@@ -150,6 +150,12 @@ impl AppState {
             .collect()
     }
 
+    /// The running meeting's join link for "Copy meeting link"; none in a 1:1 or group call.
+    pub fn meeting_share_link(&self) -> Option<String> {
+        let target = self.call.as_ref()?.meeting_target.as_ref()?;
+        Some(calling::breakout::join_url_from_target(target))
+    }
+
     pub fn open_invite_picker(&mut self, picker: AnyView, cx: &mut Context<Self>) {
         if self
             .call
@@ -488,5 +494,29 @@ mod tests {
                 .any(|tile| tile.mri == "8:orgid:bo" && tile.invited)
         });
         assert!(ringing);
+    }
+
+    #[gpui_kit::test]
+    fn the_invite_popup_offers_a_link_only_for_a_meeting_with_known_coordinates(
+        cx: &mut TestAppContext,
+    ) {
+        let (app, _control) = app_with_meeting(cx, true);
+        let link = |cx: &mut TestAppContext| cx.update(|cx| app.read(cx).meeting_share_link());
+        assert_eq!(link(cx), None);
+        cx.update(|cx| {
+            app.update(cx, |state, _| {
+                state.call.as_mut().unwrap().meeting_target = Some(calling::MeetingTarget {
+                    thread_id: "19:meeting_x@thread.v2".into(),
+                    message_id: None,
+                    tenant_id: "tenant".into(),
+                    organizer_id: "organizer".into(),
+                    meeting_data: None,
+                });
+            })
+        });
+        let url = link(cx).expect("a meeting with coordinates has a link");
+        assert!(url.starts_with(
+            "https://teams.microsoft.com/l/meetup-join/19%3ameeting_x%40thread.v2/0?context="
+        ));
     }
 }

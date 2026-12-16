@@ -2502,7 +2502,9 @@ title_bar:
   read_only: "Read-only"
 transfer:
   consult_first: "Consult first"
+  copy_meeting_link: "Copy meeting link"
   invite_people: "Invite people"
+  meeting_link_copied: "Meeting link copied"
   search_people: "Search people"
   transfer_call: "Transfer call"
   transfer_now: "Transfer now"

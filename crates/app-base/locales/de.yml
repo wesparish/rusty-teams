@@ -2502,7 +2502,9 @@ title_bar:
   read_only: "Schreibgeschützt"
 transfer:
   consult_first: "Zuerst Rücksprache halten"
+  copy_meeting_link: "Besprechungslink kopieren"
   invite_people: "Personen einladen"
+  meeting_link_copied: "Besprechungslink kopiert"
   search_people: "Personen suchen"
   transfer_call: "Anruf weiterleiten"
   transfer_now: "Jetzt weiterleiten"

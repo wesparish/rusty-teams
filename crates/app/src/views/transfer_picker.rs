@@ -186,6 +186,32 @@ impl TransferPicker {
             .children(rows)
     }
 
+    /// "Copy meeting link", as the Teams invite panel has it. Only a running meeting has a link.
+    fn copy_link_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.mode != PickerMode::Invite {
+            return None;
+        }
+        let link = self.app.read(cx).meeting_share_link()?;
+        let app = self.app.clone();
+        Some(
+            h_flex()
+                .flex_1()
+                .child(
+                    Button::new("transfer-copy-link")
+                        .ghost()
+                        .icon(IconName::Link)
+                        .label(tr("transfer.copy_meeting_link"))
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+                            app.update(cx, |state, cx| {
+                                state.raise_notice(tr("transfer.meeting_link_copied"), None, cx)
+                            });
+                        }),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn action(
         &self,
         id: &'static str,
@@ -227,6 +253,7 @@ impl Render for TransferPicker {
             .w_full()
             .justify_end()
             .gap(px(8.))
+            .children(self.copy_link_button(cx))
             .child(
                 Button::new("transfer-cancel")
                     .ghost()

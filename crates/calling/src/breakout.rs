@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use crate::signaling::MeetingTarget;
+use crate::signaling::{MEETING_MESSAGE_ID, MeetingTarget};
 use crate::trouter_events::find_key;
 
 const MEETUP_PATH: &str = "/l/meetup-join/";
@@ -78,6 +78,34 @@ pub fn target_from_join_url(url: &str) -> Option<MeetingTarget> {
         organizer_id: context["Oid"].as_str()?.to_owned(),
         meeting_data: None,
     })
+}
+
+/// The join link Teams shows under "Copy meeting link", built from a meeting's coordinates:
+/// the inverse of `target_from_join_url`.
+pub fn join_url_from_target(target: &MeetingTarget) -> String {
+    let context = format!(
+        "{{\"Tid\":{},\"Oid\":{}}}",
+        serde_json::Value::from(target.tenant_id.as_str()),
+        serde_json::Value::from(target.organizer_id.as_str()),
+    );
+    format!(
+        "https://teams.microsoft.com{MEETUP_PATH}{}/{}?context={}",
+        percent_encoded(&target.thread_id),
+        percent_encoded(target.message_id.as_deref().unwrap_or(MEETING_MESSAGE_ID)),
+        percent_encoded(&context),
+    )
+}
+
+fn percent_encoded(text: &str) -> String {
+    let mut encoded = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02x}"));
+        }
+    }
+    encoded
 }
 
 /// `<tenantId>/<organizerId>/<threadId with the first ":" written as "_">/<messageId>`.
@@ -188,6 +216,35 @@ mod tests {
     use super::*;
 
     const ROOM_URL: &str = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_Room1abc%40thread.v2/0?context=%7b%22Tid%22%3a%22tenant-1%22%2c%22Oid%22%3a%22org-1%22%7d";
+
+    #[test]
+    fn a_join_link_built_from_a_target_reads_back_as_the_same_target() {
+        let target = MeetingTarget {
+            thread_id: "19:meeting_ZGVtbw@thread.v2".to_owned(),
+            message_id: None,
+            tenant_id: "demo-tenant".to_owned(),
+            organizer_id: "demo-organizer".to_owned(),
+            meeting_data: None,
+        };
+        let url = join_url_from_target(&target);
+        assert_eq!(
+            url,
+            "https://teams.microsoft.com/l/meetup-join/19%3ameeting_ZGVtbw%40thread.v2/0?context=%7b%22Tid%22%3a%22demo-tenant%22%2c%22Oid%22%3a%22demo-organizer%22%7d"
+        );
+        assert_eq!(target_from_join_url(&url), Some(target));
+    }
+
+    #[test]
+    fn a_join_link_keeps_the_message_the_meeting_is_anchored_to() {
+        let target = MeetingTarget {
+            thread_id: "19:meeting_x@thread.v2".to_owned(),
+            message_id: Some("1700000000000".to_owned()),
+            tenant_id: "t".to_owned(),
+            organizer_id: "o".to_owned(),
+            meeting_data: None,
+        };
+        assert!(join_url_from_target(&target).contains("/1700000000000?context="));
+    }
 
     fn room_update(open: bool, version: u64) -> Value {
         json!({"breakoutDetails": {"mainMeetingProperties": {
