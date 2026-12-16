@@ -272,21 +272,65 @@ fn scale_bgra_to(
     scaled
 }
 
+/// The size a share is sent at: whole macroblocks, so the encoder never codes a partial one.
+/// Padding to the next 16 pixels adds no macroblock; `fit_share_size` already counts them rounded up.
+fn aligned(value: u32) -> u32 {
+    value.div_ceil(MACROBLOCK) * MACROBLOCK
+}
+
+/// The picture in the top left corner of a black one of the padded size.
+fn pad_bgra(
+    bytes: &[u8],
+    width: u32,
+    height: u32,
+    stride: u32,
+    padded_width: u32,
+    padded_height: u32,
+) -> Vec<u8> {
+    let row_bytes = width as usize * 4;
+    let padded_row_bytes = padded_width as usize * 4;
+    let mut padded = [0u8, 0, 0, 255].repeat(padded_width as usize * padded_height as usize);
+    for row in 0..height as usize {
+        let source = &bytes[row * stride as usize..][..row_bytes];
+        padded[row * padded_row_bytes..][..row_bytes].copy_from_slice(source);
+    }
+    padded
+}
+
 fn share_frame(bytes: &[u8], width: u32, height: u32, stride: u32) -> Option<I420Buffer> {
     let (width, height) = (even(width), even(height));
     if !buffer_covers(bytes, width, height, stride) {
         return None;
     }
     let (target_width, target_height) = fit_share_size(width, height, SHARE_SEND_MAX_FS);
-    if target_width == width && target_height == height {
-        return Some(i420_from_bgra(bytes, width, height, stride));
+    let (send_width, send_height) = (aligned(target_width), aligned(target_height));
+    let scaled = (target_width != width || target_height != height)
+        .then(|| scale_bgra_to(bytes, width, height, stride, target_width, target_height));
+    let (picture, picture_stride) = match &scaled {
+        Some(scaled) => (scaled.as_slice(), target_width * 4),
+        None => (bytes, stride),
+    };
+    if send_width == target_width && send_height == target_height {
+        return Some(i420_from_bgra(
+            picture,
+            target_width,
+            target_height,
+            picture_stride,
+        ));
     }
-    let scaled = scale_bgra_to(bytes, width, height, stride, target_width, target_height);
-    Some(i420_from_bgra(
-        &scaled,
+    let padded = pad_bgra(
+        picture,
         target_width,
         target_height,
-        target_width * 4,
+        picture_stride,
+        send_width,
+        send_height,
+    );
+    Some(i420_from_bgra(
+        &padded,
+        send_width,
+        send_height,
+        send_width * 4,
     ))
 }
 
@@ -680,6 +724,44 @@ mod tests {
         let frame = share_frame(&bytes, 2560, 1440, 2560 * 4).expect("scaled");
         assert!(macroblocks(frame.width(), frame.height()) <= SHARE_SEND_MAX_FS);
         assert!(share_frame(&[0u8; 8], 4, 2, 16).is_none());
+    }
+
+    #[test]
+    fn a_shared_window_is_sent_in_whole_macroblocks_without_adding_any() {
+        use libwebrtc::video_frame::VideoBuffer;
+        for (width, height) in [(1366, 770), (1280, 720), (2, 2), (1920, 1080), (3438, 1318)] {
+            let bytes = vec![0u8; width * height * 4];
+            let frame =
+                share_frame(&bytes, width as u32, height as u32, width as u32 * 4).expect("sent");
+            assert_eq!(frame.width() % MACROBLOCK, 0, "{width}x{height}");
+            assert_eq!(frame.height() % MACROBLOCK, 0, "{width}x{height}");
+            let (fit_width, fit_height) =
+                fit_share_size(width as u32, height as u32, SHARE_SEND_MAX_FS);
+            assert_eq!(
+                macroblocks(frame.width(), frame.height()),
+                macroblocks(fit_width, fit_height),
+                "{width}x{height}"
+            );
+        }
+    }
+
+    #[test]
+    fn padding_keeps_the_picture_in_place_and_fills_the_rest_black() {
+        let red = [0u8, 0, 255, 255];
+        let bytes = red.repeat(4);
+        let padded = pad_bgra(&bytes, 2, 2, 8, 16, 16);
+        let pixel = |column: usize, row: usize| &padded[(row * 16 + column) * 4..][..4];
+        assert_eq!(padded.len(), 16 * 16 * 4);
+        assert_eq!(pixel(0, 0), red);
+        assert_eq!(pixel(1, 1), red);
+        assert_eq!(pixel(2, 0), [0, 0, 0, 255]);
+        assert_eq!(pixel(0, 2), [0, 0, 0, 255]);
+        assert_eq!(pixel(15, 15), [0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn the_send_size_rounds_up_to_the_next_macroblock() {
+        assert_eq!([1, 16, 17, 770, 1080].map(aligned), [16, 16, 32, 784, 1088]);
     }
 
     #[test]
